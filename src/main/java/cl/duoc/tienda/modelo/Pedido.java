@@ -70,6 +70,23 @@ public class Pedido {
         linea.setPedido(this);
     }
 
+    public void actualizarDatos(
+            String clienteNombre,
+            String clienteEmail,
+            String direccionDespacho,
+            BigDecimal total
+    ) {
+        this.clienteNombre = clienteNombre;
+        this.clienteEmail = clienteEmail;
+        this.direccionDespacho = direccionDespacho;
+        this.total = total;
+    }
+
+    public void reemplazarLineas(List<DetallePedido> nuevasLineas) {
+        lineas.clear();
+        nuevasLineas.forEach(this::agregarLinea);
+    }
+
     public Long getId() {
         return id;
     }

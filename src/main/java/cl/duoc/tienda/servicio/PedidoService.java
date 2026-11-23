@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -37,26 +38,25 @@ public class PedidoService {
         this.productoRepository = productoRepository;
     }
 
+    @Transactional(readOnly = true)
+    public List<PedidoResponse> listar() {
+        return pedidoRepository.findAllByOrderByCreadoEnDescIdDesc().stream()
+                .map(PedidoResponse::desde)
+                .toList();
+    }
+
     @Transactional
     public PedidoResponse crear(PedidoRequest request) {
-        Set<Long> ids = new HashSet<>();
+        validarLineasUnicas(request.lineas());
+
+        Map<Long, Producto> productos = bloquearProductos(
+                request.lineas().stream().map(LineaPedido::productoId).toList()
+        );
         for (LineaPedido linea : request.lineas()) {
-            if (!ids.add(linea.productoId())) {
-                throw new BadRequestException("Cada producto debe aparecer una sola vez en el pedido.");
+            if (!productos.containsKey(linea.productoId())) {
+                throw new NotFoundException("No existe el producto " + linea.productoId() + ".");
             }
         }
-
-        Map<Long, Producto> productos = new HashMap<>();
-        request.lineas().stream()
-                .map(LineaPedido::productoId)
-                .sorted()
-                .forEach(id -> productos.put(
-                        id,
-                        productoRepository.buscarParaCompra(id)
-                                .orElseThrow(() -> new NotFoundException(
-                                        "No existe el producto " + id + "."
-                                ))
-                ));
 
         BigDecimal total = BigDecimal.ZERO;
         List<DetallePedido> detalles = new ArrayList<>();
@@ -70,19 +70,11 @@ public class PedidoService {
                 );
             }
 
-            BigDecimal precioUnitario = producto.getPrecio()
-                    .multiply(BigDecimal.valueOf(100L - producto.getDescuento()))
-                    .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
+            BigDecimal precioUnitario = precioConDescuento(producto);
             BigDecimal subtotal = precioUnitario.multiply(BigDecimal.valueOf(linea.cantidad()));
             total = total.add(subtotal);
             producto.setStock(producto.getStock() - linea.cantidad());
-            detalles.add(new DetallePedido(
-                    producto.getId(),
-                    producto.getNombre(),
-                    linea.cantidad(),
-                    precioUnitario,
-                    subtotal
-            ));
+            detalles.add(crearDetalle(producto, linea, precioUnitario, subtotal));
         }
 
         Pedido pedido = new Pedido(
@@ -97,10 +89,131 @@ public class PedidoService {
         return PedidoResponse.desde(pedidoRepository.saveAndFlush(pedido));
     }
 
+    @Transactional
+    public PedidoResponse actualizar(Long id, PedidoRequest request) {
+        validarLineasUnicas(request.lineas());
+        Pedido pedido = buscarParaActualizacion(id);
+
+        Map<Long, Integer> cantidadesAnteriores = new HashMap<>();
+        pedido.getLineas().forEach(linea ->
+                cantidadesAnteriores.merge(linea.getProductoId(), linea.getCantidad(), Integer::sum)
+        );
+        Map<Long, Integer> cantidadesNuevas = new HashMap<>();
+        request.lineas().forEach(linea -> cantidadesNuevas.put(linea.productoId(), linea.cantidad()));
+
+        Set<Long> idsProductos = new HashSet<>(cantidadesAnteriores.keySet());
+        idsProductos.addAll(cantidadesNuevas.keySet());
+        Map<Long, Producto> productos = bloquearProductos(idsProductos);
+
+        for (LineaPedido linea : request.lineas()) {
+            if (!productos.containsKey(linea.productoId())) {
+                throw new NotFoundException("No existe el producto " + linea.productoId() + ".");
+            }
+        }
+
+        for (Long productoId : idsProductos) {
+            Producto producto = productos.get(productoId);
+            if (producto == null) {
+                continue;
+            }
+            int stockDisponible = producto.getStock()
+                    + cantidadesAnteriores.getOrDefault(productoId, 0);
+            int cantidadNueva = cantidadesNuevas.getOrDefault(productoId, 0);
+            if (stockDisponible < cantidadNueva) {
+                throw new ConflictException(
+                        "Stock insuficiente para \"" + producto.getNombre()
+                                + "\". Disponible: " + stockDisponible + "."
+                );
+            }
+            producto.setStock(stockDisponible - cantidadNueva);
+        }
+
+        BigDecimal total = BigDecimal.ZERO;
+        List<DetallePedido> detalles = new ArrayList<>();
+        for (LineaPedido linea : request.lineas()) {
+            Producto producto = productos.get(linea.productoId());
+            BigDecimal precioUnitario = precioConDescuento(producto);
+            BigDecimal subtotal = precioUnitario.multiply(BigDecimal.valueOf(linea.cantidad()));
+            total = total.add(subtotal);
+            detalles.add(crearDetalle(producto, linea, precioUnitario, subtotal));
+        }
+
+        pedido.actualizarDatos(
+                request.nombre().trim(),
+                request.email().trim(),
+                request.direccion().trim(),
+                total
+        );
+        pedido.reemplazarLineas(detalles);
+        return PedidoResponse.desde(pedidoRepository.saveAndFlush(pedido));
+    }
+
+    @Transactional
+    public void eliminar(Long id) {
+        Pedido pedido = buscarParaActualizacion(id);
+        Map<Long, Integer> cantidades = new HashMap<>();
+        pedido.getLineas().forEach(linea ->
+                cantidades.merge(linea.getProductoId(), linea.getCantidad(), Integer::sum)
+        );
+
+        Map<Long, Producto> productos = bloquearProductos(cantidades.keySet());
+        cantidades.forEach((productoId, cantidad) -> {
+            Producto producto = productos.get(productoId);
+            if (producto != null) {
+                producto.setStock(producto.getStock() + cantidad);
+            }
+        });
+        pedidoRepository.delete(pedido);
+    }
+
     @Transactional(readOnly = true)
     public PedidoResponse buscar(Long id) {
         Pedido pedido = pedidoRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("No existe el pedido " + id + "."));
         return PedidoResponse.desde(pedido);
+    }
+
+    private Pedido buscarParaActualizacion(Long id) {
+        return pedidoRepository.buscarParaActualizacion(id)
+                .orElseThrow(() -> new NotFoundException("No existe el pedido " + id + "."));
+    }
+
+    private Map<Long, Producto> bloquearProductos(Collection<Long> ids) {
+        Map<Long, Producto> productos = new HashMap<>();
+        ids.stream()
+                .sorted()
+                .forEach(id -> productoRepository.buscarParaCompra(id)
+                        .ifPresent(producto -> productos.put(id, producto)));
+        return productos;
+    }
+
+    private void validarLineasUnicas(List<LineaPedido> lineas) {
+        Set<Long> ids = new HashSet<>();
+        for (LineaPedido linea : lineas) {
+            if (!ids.add(linea.productoId())) {
+                throw new BadRequestException("Cada producto debe aparecer una sola vez en el pedido.");
+            }
+        }
+    }
+
+    private BigDecimal precioConDescuento(Producto producto) {
+        return producto.getPrecio()
+                .multiply(BigDecimal.valueOf(100L - producto.getDescuento()))
+                .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
+    }
+
+    private DetallePedido crearDetalle(
+            Producto producto,
+            LineaPedido linea,
+            BigDecimal precioUnitario,
+            BigDecimal subtotal
+    ) {
+        return new DetallePedido(
+                producto.getId(),
+                producto.getNombre(),
+                linea.cantidad(),
+                precioUnitario,
+                subtotal
+        );
     }
 }

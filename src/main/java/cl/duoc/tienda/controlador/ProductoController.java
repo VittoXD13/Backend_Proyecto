@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/productos")
+@RequestMapping("/api/v1/productos")
 public class ProductoController {
     private final ProductoService productoService;
 
@@ -40,7 +40,7 @@ public class ProductoController {
     public ResponseEntity<ProductoResponse> crear(@Valid @RequestBody ProductoRequest request) {
         Producto producto = productoService.crear(request);
         return ResponseEntity
-                .created(URI.create("/api/productos/" + producto.getId()))
+                .created(URI.create("/api/v1/productos/" + producto.getId()))
                 .body(ProductoResponse.desde(producto));
     }
 

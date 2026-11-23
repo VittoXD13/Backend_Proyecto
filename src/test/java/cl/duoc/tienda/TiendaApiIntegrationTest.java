@@ -53,7 +53,7 @@ class TiendaApiIntegrationTest {
 
     @Test
     void creaPedidoCalculaDescuentoYDescuentaStock() throws Exception {
-        mockMvc.perform(post("/api/pedidos")
+        mockMvc.perform(post("/api/v1/pedidos")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -76,7 +76,7 @@ class TiendaApiIntegrationTest {
 
     @Test
     void responde400CuandoFaltanDatosDelCliente() throws Exception {
-        mockMvc.perform(post("/api/pedidos")
+        mockMvc.perform(post("/api/v1/pedidos")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -93,7 +93,7 @@ class TiendaApiIntegrationTest {
 
     @Test
     void responde404SiElProductoNoExiste() throws Exception {
-        mockMvc.perform(post("/api/pedidos")
+        mockMvc.perform(post("/api/v1/pedidos")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -109,7 +109,7 @@ class TiendaApiIntegrationTest {
 
     @Test
     void responde409YNoGuardaPedidoSiNoHayStock() throws Exception {
-        mockMvc.perform(post("/api/pedidos")
+        mockMvc.perform(post("/api/v1/pedidos")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -129,7 +129,7 @@ class TiendaApiIntegrationTest {
 
     @Test
     void obtieneCatalogoDesdeLaBaseDeDatos() throws Exception {
-        mockMvc.perform(get("/api/productos"))
+        mockMvc.perform(get("/api/v1/productos"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].nombre").value("ETB de prueba"));
@@ -148,7 +148,7 @@ class TiendaApiIntegrationTest {
                   "imagen": "/sobre.jpg"
                 }
                 """;
-        String location = mockMvc.perform(post("/api/productos")
+        String location = mockMvc.perform(post("/api/v1/productos")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(productoNuevo))
                 .andExpect(status().isCreated())
@@ -158,7 +158,7 @@ class TiendaApiIntegrationTest {
                 .getHeader("Location");
         long idNuevo = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
 
-        mockMvc.perform(put("/api/productos/{id}", idNuevo)
+        mockMvc.perform(put("/api/v1/productos/{id}", idNuevo)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -174,17 +174,103 @@ class TiendaApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nombre").value("Sobre actualizado"));
 
-        mockMvc.perform(put("/api/productos/orden")
+        mockMvc.perform(put("/api/v1/productos/orden")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("[" + idNuevo + "," + producto.getId() + "]"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(idNuevo))
                 .andExpect(jsonPath("$[0].orden").value(0));
 
-        mockMvc.perform(delete("/api/productos/{id}", idNuevo))
+        mockMvc.perform(delete("/api/v1/productos/{id}", idNuevo))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(get("/api/productos/{id}", idNuevo))
+        mockMvc.perform(get("/api/v1/productos/{id}", idNuevo))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void listaActualizaYEliminaPedidosRestituyendoElStock() throws Exception {
+        String location = mockMvc.perform(post("/api/v1/pedidos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Pérez",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 123",
+                                  "lineas": [{"productoId": %d, "cantidad": 2}]
+                                }
+                                """.formatted(producto.getId())))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getHeader("Location");
+        long id = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+
+        mockMvc.perform(get("/api/v1/pedidos"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)));
+
+        mockMvc.perform(put("/api/v1/pedidos/{id}", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Actualizada",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 456",
+                                  "lineas": [{"productoId": %d, "cantidad": 1}]
+                                }
+                                """.formatted(producto.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nombre").value("Ana Actualizada"))
+                .andExpect(jsonPath("$.total").value(68000));
+
+        assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
+                .isEqualTo(2);
+
+        mockMvc.perform(delete("/api/v1/pedidos/{id}", id))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/pedidos/{id}", id))
+                .andExpect(status().isNotFound());
+
+        assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
+                .isEqualTo(3);
+        assertThat(pedidoRepository.count()).isZero();
+    }
+
+    @Test
+    void rechazaActualizacionDePedidoSinStockYConservaElPedido() throws Exception {
+        String location = mockMvc.perform(post("/api/v1/pedidos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Pérez",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 123",
+                                  "lineas": [{"productoId": %d, "cantidad": 2}]
+                                }
+                                """.formatted(producto.getId())))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getHeader("Location");
+        long id = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+
+        mockMvc.perform(put("/api/v1/pedidos/{id}", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Pérez",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 123",
+                                  "lineas": [{"productoId": %d, "cantidad": 4}]
+                                }
+                                """.formatted(producto.getId())))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(get("/api/v1/pedidos/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lineas[0].cantidad").value(2));
+        assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
+                .isEqualTo(1);
     }
 
     @Test
