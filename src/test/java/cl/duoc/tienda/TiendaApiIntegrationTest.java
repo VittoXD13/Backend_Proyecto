@@ -1,0 +1,196 @@
+package cl.duoc.tienda;
+
+import cl.duoc.tienda.modelo.Producto;
+import cl.duoc.tienda.repositorio.PedidoRepository;
+import cl.duoc.tienda.repositorio.ProductoRepository;
+import java.math.BigDecimal;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class TiendaApiIntegrationTest {
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ProductoRepository productoRepository;
+
+    @Autowired
+    private PedidoRepository pedidoRepository;
+
+    private Producto producto;
+
+    @BeforeEach
+    void prepararCatalogo() {
+        pedidoRepository.deleteAll();
+        productoRepository.deleteAll();
+        producto = productoRepository.save(new Producto(
+                "ETB de prueba",
+                "Producto para pruebas de integración.",
+                new BigDecimal("80000"),
+                15,
+                3,
+                "ETB",
+                "/etb.jpg",
+                0
+        ));
+    }
+
+    @Test
+    void creaPedidoCalculaDescuentoYDescuentaStock() throws Exception {
+        mockMvc.perform(post("/api/pedidos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Pérez",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 123",
+                                  "lineas": [{"productoId": %d, "cantidad": 2}]
+                                }
+                                """.formatted(producto.getId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.total").value(136000))
+                .andExpect(jsonPath("$.lineas", hasSize(1)))
+                .andExpect(jsonPath("$.lineas[0].precioUnitario").value(68000))
+                .andExpect(jsonPath("$.estado").value("CONFIRMADO"));
+
+        assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
+                .isEqualTo(1);
+        assertThat(pedidoRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void responde400CuandoFaltanDatosDelCliente() throws Exception {
+        mockMvc.perform(post("/api/pedidos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "",
+                                  "email": "correo-invalido",
+                                  "direccion": "",
+                                  "lineas": []
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+    }
+
+    @Test
+    void responde404SiElProductoNoExiste() throws Exception {
+        mockMvc.perform(post("/api/pedidos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Pérez",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 123",
+                                  "lineas": [{"productoId": 999999, "cantidad": 1}]
+                                }
+                                """))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
+    void responde409YNoGuardaPedidoSiNoHayStock() throws Exception {
+        mockMvc.perform(post("/api/pedidos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Ana Pérez",
+                                  "email": "ana@example.com",
+                                  "direccion": "Calle 123",
+                                  "lineas": [{"productoId": %d, "cantidad": 4}]
+                                }
+                                """.formatted(producto.getId())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+
+        assertThat(pedidoRepository.count()).isZero();
+        assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
+                .isEqualTo(3);
+    }
+
+    @Test
+    void obtieneCatalogoDesdeLaBaseDeDatos() throws Exception {
+        mockMvc.perform(get("/api/productos"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].nombre").value("ETB de prueba"));
+    }
+
+    @Test
+    void administraProductosYReordenaElCatalogo() throws Exception {
+        String productoNuevo = """
+                {
+                  "nombre": "Sobre de prueba",
+                  "descripcion": "Sobre de expansión.",
+                  "precio": 5000,
+                  "descuento": 0,
+                  "stock": 10,
+                  "categoria": "Sobre",
+                  "imagen": "/sobre.jpg"
+                }
+                """;
+        String location = mockMvc.perform(post("/api/productos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(productoNuevo))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.nombre").value("Sobre de prueba"))
+                .andReturn()
+                .getResponse()
+                .getHeader("Location");
+        long idNuevo = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+
+        mockMvc.perform(put("/api/productos/{id}", idNuevo)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "nombre": "Sobre actualizado",
+                                  "descripcion": "Descripción actualizada.",
+                                  "precio": 6000,
+                                  "descuento": 5,
+                                  "stock": 8,
+                                  "categoria": "Sobre",
+                                  "imagen": "/sobre-actualizado.jpg"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nombre").value("Sobre actualizado"));
+
+        mockMvc.perform(put("/api/productos/orden")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[" + idNuevo + "," + producto.getId() + "]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(idNuevo))
+                .andExpect(jsonPath("$[0].orden").value(0));
+
+        mockMvc.perform(delete("/api/productos/{id}", idNuevo))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/productos/{id}", idNuevo))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void publicaDocumentacionOpenApi() throws Exception {
+        mockMvc.perform(get("/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.title").value("Tienda Pokémon TCG API"));
+    }
+}
