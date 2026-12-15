@@ -23,6 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -170,6 +173,22 @@ public class PedidoService {
     public PedidoResponse buscar(Long id) {
         Pedido pedido = pedidoRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("No existe el pedido " + id + "."));
+        return PedidoResponse.desde(pedido);
+    }
+
+    @Transactional(readOnly = true)
+    public PedidoResponse buscar(Long id, Authentication authentication) {
+        Pedido pedido = pedidoRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("No existe el pedido " + id + "."));
+
+        boolean personal = authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority instanceof SimpleGrantedAuthority
+                        && (authority.getAuthority().equals("ROLE_JEFE")
+                        || authority.getAuthority().equals("ROLE_EMPLEADO")));
+        if (!personal && !pedido.getClienteEmail()
+                .equalsIgnoreCase(authentication.getName())) {
+            throw new AccessDeniedException("No puedes consultar este pedido.");
+        }
         return PedidoResponse.desde(pedido);
     }
 

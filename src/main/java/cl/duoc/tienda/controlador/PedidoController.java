@@ -7,6 +7,8 @@ import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -39,11 +41,13 @@ public class PedidoController {
     }
 
     @GetMapping("/{id}")
-    public PedidoResponse buscar(@PathVariable Long id) {
-        return pedidoService.buscar(id);
+    @PreAuthorize("isAuthenticated()")
+    public PedidoResponse buscar(@PathVariable Long id, Authentication authentication) {
+        return pedidoService.buscar(id, authentication);
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('JEFE', 'EMPLEADO')")
     public PedidoResponse actualizar(
             @PathVariable Long id,
             @Valid @RequestBody PedidoRequest request
@@ -52,6 +56,7 @@ public class PedidoController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('JEFE')")
     public ResponseEntity<Void> eliminar(@PathVariable Long id) {
         pedidoService.eliminar(id);
         return ResponseEntity.noContent().build();

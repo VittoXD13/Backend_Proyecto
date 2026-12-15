@@ -13,8 +13,22 @@ Desde esta carpeta (el wrapper descarga Maven si hace falta):
 ```
 
 La API queda en `http://localhost:8080/api/v1`. La documentación Swagger está en
-`http://localhost:8080/swagger-ui.html`; la consola H2 en `http://localhost:8080/h2-console`.
-Para la consola H2 usa JDBC URL `jdbc:h2:file:./data/tienda`, usuario `sa` y contraseña vacía.
+`http://localhost:8080/swagger-ui.html`. La consola H2 permanece deshabilitada.
+
+En ejecución local, la clave JWT se genera aleatoriamente al iniciar y los tokens
+dejan de ser válidos al reiniciar. H2 Console permanece deshabilitada.
+Para que los tokens sobrevivan reinicios, configura:
+
+```powershell
+$env:JWT_SECRET="<clave aleatoria de al menos 32 bytes>"
+```
+
+En producción, activa `SPRING_PROFILES_ACTIVE=prod` y configura `JWT_SECRET`;
+la aplicación se negará a iniciar si falta o tiene menos de 32 bytes.
+Si se configura una contraseña para H2, usa `H2_PASSWORD`.
+
+Para crear las cuentas iniciales de forma controlada, activa el aprovisionamiento y
+configura los seis valores `security.bootstrap.*` o sus variables equivalentes.
 
 En otra terminal, desde la carpeta del frontend React (`Proyecto_TCG_react`):
 
@@ -40,5 +54,5 @@ restituye el stock de los productos que aún existen.
 Errores de validación devuelven 400, recursos inexistentes 404 y stock/orden conflictivos 409.
 
 El pago sigue siendo una simulación del frontend: esta API registra pedidos y stock, pero
-no integra una pasarela ni procesa tarjetas. Los endpoints administrativos no tienen
-autenticación; esta implementación está pensada para desarrollo local y evaluación.
+no integra una pasarela ni procesa tarjetas. Los endpoints administrativos requieren
+autenticación y roles autorizados; los clientes solo pueden consultar sus propios pedidos.

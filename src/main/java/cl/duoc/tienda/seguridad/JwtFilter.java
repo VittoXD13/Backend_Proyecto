@@ -7,6 +7,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -33,8 +34,10 @@ public class JwtFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith("Bearer ")) {
             try {
                 Claims claims = jwtService.extraerClaims(header.substring(7));
-                if (!jwtService.esRefreshToken(claims)
-                        && SecurityContextHolder.getContext().getAuthentication() == null) {
+                if (jwtService.esRefreshToken(claims)) {
+                    SecurityContextHolder.clearContext();
+                } else if (SecurityContextHolder.getContext().getAuthentication() == null
+                        || SecurityContextHolder.getContext().getAuthentication() instanceof AnonymousAuthenticationToken) {
                     UserDetails user = detailsService.loadUserByUsername(claims.getSubject());
                     UsernamePasswordAuthenticationToken auth =
                             new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());

@@ -7,12 +7,15 @@ import cl.duoc.tienda.seguridad.CuentaSeguridadRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -27,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@WithMockUser(username = "jefe@tienda.cl", roles = "JEFE")
 class TiendaApiIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
@@ -42,7 +46,6 @@ class TiendaApiIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
-
     private Producto producto;
     private String tokenJefe;
     private String tokenCliente;
@@ -74,6 +77,85 @@ class TiendaApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    @Test
+    void devuelveLaSesionAutenticadaConSuRolDelBackend() throws Exception {
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("jefe@tienda.cl"))
+                .andExpect(jsonPath("$.rol").value("JEFE"));
+    }
+
+    @Test
+    @WithAnonymousUser
+    void protegeElEndpointDeSesionContraUsuariosAnonimos() throws Exception {
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void registraClienteYPermiteIniciarSesionConToken() throws Exception {
+        String email = "registro-" + UUID.randomUUID() + "@example.com";
+        String credenciales = """
+                {"email":"%s","password":"clave-segura-123"}
+                """.formatted(email);
+
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(credenciales))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.rol").value("CLIENTE"))
+                .andExpect(jsonPath("$.email").value(email));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"clave-segura-123"}
+                                """.formatted(email.toUpperCase())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.rol").value("CLIENTE"))
+                .andExpect(jsonPath("$.email").value(email));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"incorrecta"}
+                                """.formatted(email)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        assertThat(cuentaRepository.existsByEmailIgnoreCase(email)).isTrue();
+    }
+
+    @Test
+    void rechazaRegistroConCorreoDuplicadoOPasswordDebil() throws Exception {
+        String email = "duplicado-" + UUID.randomUUID() + "@example.com";
+        String registro = """
+                {"email":"%s","password":"clave-segura-123"}
+                """.formatted(email);
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(registro))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"clave-segura-123"}
+                                """.formatted(email.toUpperCase())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"debil@example.com","password":"123"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").isNotEmpty());
     }
 
     @Test
@@ -165,6 +247,7 @@ class TiendaApiIntegrationTest {
     }
 
     @Test
+    @WithAnonymousUser
     void restringeEscrituraDeProductosSegunRolYToken() throws Exception {
         String productoNuevo = """
                 {
@@ -341,9 +424,10 @@ class TiendaApiIntegrationTest {
     }
 
     @Test
+    @WithAnonymousUser
     void registraUsuarioVerificaSesionYRenuevaTokenJwt() throws Exception {
         String emailNuevo = "nuevo@example.com";
-        cuentaRepository.findByEmail(emailNuevo).ifPresent(cuentaRepository::delete);
+        cuentaRepository.findByEmailIgnoreCase(emailNuevo).ifPresent(cuentaRepository::delete);
 
         MvcResult registro = mockMvc.perform(post("/api/auth/registro")
                         .contentType(MediaType.APPLICATION_JSON)
