@@ -33,7 +33,6 @@ public class SecurityConfig {
         this.jwtFilter = jwtFilter;
     }
 
-    // Se usa antMatcher(...) para evitar un error de arranque que causa la consola H2
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -45,24 +44,31 @@ public class SecurityConfig {
                         (req, res, ex) -> res.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         // Públicas
+                        .requestMatchers(antMatcher("/api/auth/me")).authenticated()
                         .requestMatchers(antMatcher("/api/auth/**")).permitAll()
                         .requestMatchers(antMatcher("/swagger-ui/**")).permitAll()
                         .requestMatchers(antMatcher("/swagger-ui.html")).permitAll()
                         .requestMatchers(antMatcher("/v3/api-docs/**")).permitAll()
+                        .requestMatchers(antMatcher("/api-docs/**")).permitAll()
                         .requestMatchers(antMatcher("/h2-console/**")).permitAll()
 
                         // Solo el jefe administra cuentas
                         .requestMatchers(antMatcher("/api/cuentas/**")).hasRole("JEFE")
 
+                        // Catálogo público para lectura; escritura solo JEFE o EMPLEADO
+                        .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/productos/**")).permitAll()
+                        .requestMatchers(antMatcher(HttpMethod.POST, "/api/v1/productos/**")).hasAnyRole("JEFE", "EMPLEADO")
+                        .requestMatchers(antMatcher(HttpMethod.PUT, "/api/v1/productos/**")).hasAnyRole("JEFE", "EMPLEADO")
+                        .requestMatchers(antMatcher(HttpMethod.DELETE, "/api/v1/productos/**")).hasAnyRole("JEFE", "EMPLEADO")
+
                         // Pedidos
                         .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/pedidos")).hasAnyRole("JEFE", "EMPLEADO")
-                        .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/pedidos/*")).hasAnyRole("JEFE", "EMPLEADO", "CLIENTE")
-                        .requestMatchers(antMatcher(HttpMethod.POST, "/api/v1/pedidos")).hasAnyRole("JEFE", "EMPLEADO", "CLIENTE")
+                        .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/pedidos/*"))
+                        .hasAnyRole("JEFE", "EMPLEADO", "CLIENTE")
+                        .requestMatchers(antMatcher(HttpMethod.POST, "/api/v1/pedidos"))
+                        .hasAnyRole("JEFE", "EMPLEADO", "CLIENTE")
                         .requestMatchers(antMatcher(HttpMethod.PUT, "/api/v1/pedidos/*")).hasAnyRole("JEFE", "EMPLEADO")
                         .requestMatchers(antMatcher(HttpMethod.DELETE, "/api/v1/pedidos/*")).hasRole("JEFE")
-
-                        // Aquí agrega las rutas de tus otros controllers, por ejemplo catálogo público:
-                        // .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/productos/**")).permitAll()
 
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
@@ -82,7 +88,13 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
-        cfg.setAllowedOrigins(List.of("http://localhost:5173", "http://localhost:3000"));
+        cfg.setAllowedOrigins(List.of(
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:4173",
+                "http://127.0.0.1:4173",
+                "http://localhost:3000"
+        ));
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         cfg.setAllowedHeaders(List.of("*"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

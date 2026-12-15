@@ -1,5 +1,6 @@
 package cl.duoc.tienda.seguridad;
 
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -31,9 +32,10 @@ public class JwtFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             try {
-                String email = jwtService.extraerEmail(header.substring(7));
-                if (SecurityContextHolder.getContext().getAuthentication() == null) {
-                    UserDetails user = detailsService.loadUserByUsername(email);
+                Claims claims = jwtService.extraerClaims(header.substring(7));
+                if (!jwtService.esRefreshToken(claims)
+                        && SecurityContextHolder.getContext().getAuthentication() == null) {
+                    UserDetails user = detailsService.loadUserByUsername(claims.getSubject());
                     UsernamePasswordAuthenticationToken auth =
                             new UsernamePasswordAuthenticationToken(user, null, user.getAuthorities());
                     SecurityContextHolder.getContext().setAuthentication(auth);

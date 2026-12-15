@@ -3,6 +3,9 @@ package cl.duoc.tienda;
 import cl.duoc.tienda.modelo.Producto;
 import cl.duoc.tienda.repositorio.PedidoRepository;
 import cl.duoc.tienda.repositorio.ProductoRepository;
+import cl.duoc.tienda.seguridad.CuentaSeguridadRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,11 +14,12 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -33,10 +37,18 @@ class TiendaApiIntegrationTest {
     @Autowired
     private PedidoRepository pedidoRepository;
 
+    @Autowired
+    private CuentaSeguridadRepository cuentaRepository;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
     private Producto producto;
+    private String tokenJefe;
+    private String tokenCliente;
 
     @BeforeEach
-    void prepararCatalogo() {
+    void prepararCatalogo() throws Exception {
         pedidoRepository.deleteAll();
         productoRepository.deleteAll();
         producto = productoRepository.save(new Producto(
@@ -49,11 +61,25 @@ class TiendaApiIntegrationTest {
                 "/etb.jpg",
                 0
         ));
+        tokenJefe = autenticar("jefe@tienda.cl", "Jefe1234").get("token").asText();
+        tokenCliente = autenticar("cliente@tienda.cl", "Cliente1234").get("token").asText();
+    }
+
+    private JsonNode autenticar(String email, String password) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email": "%s", "password": "%s"}
+                                """.formatted(email, password)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString());
     }
 
     @Test
     void creaPedidoCalculaDescuentoYDescuentaStock() throws Exception {
         mockMvc.perform(post("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenCliente)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -77,6 +103,7 @@ class TiendaApiIntegrationTest {
     @Test
     void responde400CuandoFaltanDatosDelCliente() throws Exception {
         mockMvc.perform(post("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenCliente)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -94,6 +121,7 @@ class TiendaApiIntegrationTest {
     @Test
     void responde404SiElProductoNoExiste() throws Exception {
         mockMvc.perform(post("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenCliente)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -110,6 +138,7 @@ class TiendaApiIntegrationTest {
     @Test
     void responde409YNoGuardaPedidoSiNoHayStock() throws Exception {
         mockMvc.perform(post("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenCliente)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -128,11 +157,37 @@ class TiendaApiIntegrationTest {
     }
 
     @Test
-    void obtieneCatalogoDesdeLaBaseDeDatos() throws Exception {
+    void obtieneCatalogoPublicoDesdeLaBaseDeDatos() throws Exception {
         mockMvc.perform(get("/api/v1/productos"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].nombre").value("ETB de prueba"));
+    }
+
+    @Test
+    void restringeEscrituraDeProductosSegunRolYToken() throws Exception {
+        String productoNuevo = """
+                {
+                  "nombre": "Sobre restringido",
+                  "descripcion": "Sobre de expansión.",
+                  "precio": 5000,
+                  "descuento": 0,
+                  "stock": 10,
+                  "categoria": "Sobre",
+                  "imagen": "/sobre.jpg"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/productos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(productoNuevo))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/productos")
+                        .header("Authorization", "Bearer " + tokenCliente)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(productoNuevo))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -149,6 +204,7 @@ class TiendaApiIntegrationTest {
                 }
                 """;
         String location = mockMvc.perform(post("/api/v1/productos")
+                        .header("Authorization", "Bearer " + tokenJefe)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(productoNuevo))
                 .andExpect(status().isCreated())
@@ -159,6 +215,7 @@ class TiendaApiIntegrationTest {
         long idNuevo = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
 
         mockMvc.perform(put("/api/v1/productos/{id}", idNuevo)
+                        .header("Authorization", "Bearer " + tokenJefe)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -175,13 +232,15 @@ class TiendaApiIntegrationTest {
                 .andExpect(jsonPath("$.nombre").value("Sobre actualizado"));
 
         mockMvc.perform(put("/api/v1/productos/orden")
+                        .header("Authorization", "Bearer " + tokenJefe)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("[" + idNuevo + "," + producto.getId() + "]"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(idNuevo))
                 .andExpect(jsonPath("$[0].orden").value(0));
 
-        mockMvc.perform(delete("/api/v1/productos/{id}", idNuevo))
+        mockMvc.perform(delete("/api/v1/productos/{id}", idNuevo)
+                        .header("Authorization", "Bearer " + tokenJefe))
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/v1/productos/{id}", idNuevo))
                 .andExpect(status().isNotFound());
@@ -190,6 +249,7 @@ class TiendaApiIntegrationTest {
     @Test
     void listaActualizaYEliminaPedidosRestituyendoElStock() throws Exception {
         String location = mockMvc.perform(post("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenCliente)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -205,11 +265,13 @@ class TiendaApiIntegrationTest {
                 .getHeader("Location");
         long id = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
 
-        mockMvc.perform(get("/api/v1/pedidos"))
+        mockMvc.perform(get("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenJefe))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)));
 
         mockMvc.perform(put("/api/v1/pedidos/{id}", id)
+                        .header("Authorization", "Bearer " + tokenJefe)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -226,9 +288,11 @@ class TiendaApiIntegrationTest {
         assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
                 .isEqualTo(2);
 
-        mockMvc.perform(delete("/api/v1/pedidos/{id}", id))
+        mockMvc.perform(delete("/api/v1/pedidos/{id}", id)
+                        .header("Authorization", "Bearer " + tokenJefe))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(get("/api/v1/pedidos/{id}", id))
+        mockMvc.perform(get("/api/v1/pedidos/{id}", id)
+                        .header("Authorization", "Bearer " + tokenJefe))
                 .andExpect(status().isNotFound());
 
         assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
@@ -239,6 +303,7 @@ class TiendaApiIntegrationTest {
     @Test
     void rechazaActualizacionDePedidoSinStockYConservaElPedido() throws Exception {
         String location = mockMvc.perform(post("/api/v1/pedidos")
+                        .header("Authorization", "Bearer " + tokenCliente)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -255,6 +320,7 @@ class TiendaApiIntegrationTest {
         long id = Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
 
         mockMvc.perform(put("/api/v1/pedidos/{id}", id)
+                        .header("Authorization", "Bearer " + tokenJefe)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -266,11 +332,64 @@ class TiendaApiIntegrationTest {
                                 """.formatted(producto.getId())))
                 .andExpect(status().isConflict());
 
-        mockMvc.perform(get("/api/v1/pedidos/{id}", id))
+        mockMvc.perform(get("/api/v1/pedidos/{id}", id)
+                        .header("Authorization", "Bearer " + tokenJefe))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lineas[0].cantidad").value(2));
         assertThat(productoRepository.findById(producto.getId()).orElseThrow().getStock())
                 .isEqualTo(1);
+    }
+
+    @Test
+    void registraUsuarioVerificaSesionYRenuevaTokenJwt() throws Exception {
+        String emailNuevo = "nuevo@example.com";
+        cuentaRepository.findByEmail(emailNuevo).ifPresent(cuentaRepository::delete);
+
+        MvcResult registro = mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email": "%s", "password": "Password123"}
+                                """.formatted(emailNuevo)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.rol").value("CLIENTE"))
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andReturn();
+
+        JsonNode body = objectMapper.readTree(registro.getResponse().getContentAsString());
+        String accessToken = body.get("token").asText();
+        String refreshToken = body.get("refreshToken").asText();
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(emailNuevo))
+                .andExpect(jsonPath("$.rol").value("CLIENTE"));
+
+        // El refresh token no sirve como Bearer de acceso
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + refreshToken))
+                .andExpect(status().isUnauthorized());
+
+        // El access token no sirve para renovar
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken": "%s"}
+                                """.formatted(accessToken)))
+                .andExpect(status().isUnauthorized());
+
+        // El refresh token válido entrega un nuevo par de tokens
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken": "%s"}
+                                """.formatted(refreshToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.email").value(emailNuevo))
+                .andExpect(jsonPath("$.rol").value("CLIENTE"));
     }
 
     @Test
