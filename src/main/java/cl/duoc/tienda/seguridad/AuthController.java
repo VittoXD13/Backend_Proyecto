@@ -1,6 +1,7 @@
 package cl.duoc.tienda.seguridad;
 
 import java.util.Map;
+import java.util.Locale;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -30,34 +31,64 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody Credenciales req) {
+        if (req == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Ingresa un correo y una contraseña."));
+        }
+        String email = normalizarEmail(req.email());
+        if (!emailValido(email) || req.password() == null || req.password().isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Ingresa un correo válido y una contraseña."));
+        }
         try {
             authManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(req.email(), req.password()));
+                    new UsernamePasswordAuthenticationToken(email, req.password()));
         } catch (AuthenticationException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("error", "Credenciales inválidas"));
+                    .body(Map.of("message", "Correo o contraseña incorrectos."));
         }
-        CuentaSeguridad c = repo.findByEmail(req.email()).orElseThrow();
-        String token = jwtService.generarToken(c.getEmail(), c.getRol().name());
-        return ResponseEntity.ok(Map.of(
-                "token", token,
-                "rol", c.getRol().name(),
-                "email", c.getEmail()));
+        CuentaSeguridad cuenta = repo.findByEmailIgnoreCase(email).orElseThrow();
+        return respuestaAutenticada(cuenta, HttpStatus.OK);
     }
 
-    // El registro público SIEMPRE crea clientes
     @PostMapping("/registro")
     public ResponseEntity<?> registro(@RequestBody Credenciales req) {
-        if (req.email() == null || req.email().isBlank()
-                || req.password() == null || req.password().length() < 6) {
+        if (req == null) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", "Email y contraseña (mínimo 6 caracteres) son obligatorios"));
+                    .body(Map.of("message", "Ingresa un correo y una contraseña."));
         }
-        if (repo.existsByEmail(req.email())) {
+        String email = normalizarEmail(req.email());
+        if (!emailValido(email) || req.password() == null || req.password().length() < 8) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message",
+                            "Ingresa un correo válido y una contraseña de al menos 8 caracteres."));
+        }
+        if (repo.existsByEmailIgnoreCase(email)) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(Map.of("error", "Ese email ya está registrado"));
+                    .body(Map.of("message", "Ese correo ya está registrado."));
         }
-        repo.save(new CuentaSeguridad(req.email(), encoder.encode(req.password()), Rol.CLIENTE));
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("mensaje", "Cuenta creada"));
+        CuentaSeguridad cuenta = repo.saveAndFlush(
+                new CuentaSeguridad(email, encoder.encode(req.password()), Rol.CLIENTE));
+        return respuestaAutenticada(cuenta, HttpStatus.CREATED);
+    }
+
+    private ResponseEntity<Map<String, String>> respuestaAutenticada(
+            CuentaSeguridad cuenta,
+            HttpStatus status
+    ) {
+        String token = jwtService.generarToken(cuenta.getEmail(), cuenta.getRol().name());
+        return ResponseEntity.status(status).body(Map.of(
+                "token", token,
+                "rol", cuenta.getRol().name(),
+                "email", cuenta.getEmail()
+        ));
+    }
+
+    private String normalizarEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private boolean emailValido(String email) {
+        return email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     }
 }

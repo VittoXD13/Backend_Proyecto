@@ -3,7 +3,9 @@ package cl.duoc.tienda;
 import cl.duoc.tienda.modelo.Producto;
 import cl.duoc.tienda.repositorio.PedidoRepository;
 import cl.duoc.tienda.repositorio.ProductoRepository;
+import cl.duoc.tienda.seguridad.CuentaSeguridadRepository;
 import java.math.BigDecimal;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +37,9 @@ class TiendaApiIntegrationTest {
     @Autowired
     private PedidoRepository pedidoRepository;
 
+    @Autowired
+    private CuentaSeguridadRepository cuentaRepository;
+
     private Producto producto;
 
     @BeforeEach
@@ -51,6 +56,70 @@ class TiendaApiIntegrationTest {
                 "/etb.jpg",
                 0
         ));
+    }
+
+    @Test
+    void registraClienteYPermiteIniciarSesionConToken() throws Exception {
+        String email = "registro-" + UUID.randomUUID() + "@example.com";
+        String credenciales = """
+                {"email":"%s","password":"clave-segura-123"}
+                """.formatted(email);
+
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(credenciales))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.rol").value("CLIENTE"))
+                .andExpect(jsonPath("$.email").value(email));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"clave-segura-123"}
+                                """.formatted(email.toUpperCase())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.rol").value("CLIENTE"))
+                .andExpect(jsonPath("$.email").value(email));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"incorrecta"}
+                                """.formatted(email)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        assertThat(cuentaRepository.existsByEmailIgnoreCase(email)).isTrue();
+    }
+
+    @Test
+    void rechazaRegistroConCorreoDuplicadoOPasswordDebil() throws Exception {
+        String email = "duplicado-" + UUID.randomUUID() + "@example.com";
+        String registro = """
+                {"email":"%s","password":"clave-segura-123"}
+                """.formatted(email);
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(registro))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"clave-segura-123"}
+                                """.formatted(email.toUpperCase())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        mockMvc.perform(post("/api/auth/registro")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"debil@example.com","password":"123"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").isNotEmpty());
     }
 
     @Test

@@ -17,7 +17,7 @@ public class CuentaDetailsService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        CuentaSeguridad c = repo.findByEmail(email)
+        CuentaSeguridad c = repo.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new UsernameNotFoundException("Cuenta no encontrada"));
         return User.withUsername(c.getEmail())
                 .password(c.getPassword())

@@ -37,7 +37,7 @@ public class CuentaController {
             return ResponseEntity.badRequest()
                     .body(Map.of("error", "email, password y rol son obligatorios"));
         }
-        if (repo.existsByEmail(req.email())) {
+        if (repo.existsByEmailIgnoreCase(req.email())) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("error", "Ese email ya está registrado"));
         }

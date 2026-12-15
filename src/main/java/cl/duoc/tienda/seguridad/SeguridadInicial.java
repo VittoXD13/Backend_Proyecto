@@ -56,7 +56,7 @@ public class SeguridadInicial implements CommandLineRunner {
                     "El aprovisionamiento inicial requiere email y password por variables de entorno."
             );
         }
-        if (!repo.existsByEmail(email)) {
+        if (!repo.existsByEmailIgnoreCase(email)) {
             repo.save(new CuentaSeguridad(email, encoder.encode(password), rol));
         }
     }
