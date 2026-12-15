@@ -49,14 +49,20 @@ public class SecurityConfig {
                         .requestMatchers(antMatcher("/swagger-ui/**")).permitAll()
                         .requestMatchers(antMatcher("/swagger-ui.html")).permitAll()
                         .requestMatchers(antMatcher("/v3/api-docs/**")).permitAll()
-                        .requestMatchers(antMatcher("/h2-console/**")).permitAll()
+                        .requestMatchers(antMatcher("/api-docs/**")).permitAll()
 
                         // Solo el jefe administra cuentas
                         .requestMatchers(antMatcher("/api/cuentas/**")).hasRole("JEFE")
 
+                        // Catálogo: lectura pública y administración solo para JEFE
+                        .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/productos/**")).permitAll()
+                        .requestMatchers(antMatcher(HttpMethod.POST, "/api/v1/productos/**")).hasRole("JEFE")
+                        .requestMatchers(antMatcher(HttpMethod.PUT, "/api/v1/productos/**")).hasRole("JEFE")
+                        .requestMatchers(antMatcher(HttpMethod.DELETE, "/api/v1/productos/**")).hasRole("JEFE")
+
                         // Pedidos
                         .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/pedidos")).hasAnyRole("JEFE", "EMPLEADO")
-                        .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/pedidos/*")).hasAnyRole("JEFE", "EMPLEADO", "CLIENTE")
+                        .requestMatchers(antMatcher(HttpMethod.GET, "/api/v1/pedidos/*")).authenticated()
                         .requestMatchers(antMatcher(HttpMethod.POST, "/api/v1/pedidos")).hasAnyRole("JEFE", "EMPLEADO", "CLIENTE")
                         .requestMatchers(antMatcher(HttpMethod.PUT, "/api/v1/pedidos/*")).hasAnyRole("JEFE", "EMPLEADO")
                         .requestMatchers(antMatcher(HttpMethod.DELETE, "/api/v1/pedidos/*")).hasRole("JEFE")
