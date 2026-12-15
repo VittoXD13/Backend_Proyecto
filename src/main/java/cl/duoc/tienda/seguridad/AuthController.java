@@ -1,11 +1,15 @@
 package cl.duoc.tienda.seguridad;
 
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
@@ -28,6 +32,21 @@ public class AuthController {
     }
 
     public record Credenciales(String email, String password) {}
+
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, String>> sesionActual(Authentication authentication) {
+        String rol = authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .filter(authority -> authority.startsWith("ROLE_"))
+                .map(authority -> authority.substring("ROLE_".length()))
+                .findFirst()
+                .orElseThrow(() -> new AccessDeniedException("La cuenta no tiene un rol asignado."));
+        return ResponseEntity.ok(Map.of(
+                "email", authentication.getName(),
+                "rol", rol
+        ));
+    }
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody Credenciales req) {

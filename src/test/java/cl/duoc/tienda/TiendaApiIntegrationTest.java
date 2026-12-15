@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithAnonymousUser;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -56,6 +57,21 @@ class TiendaApiIntegrationTest {
                 "/etb.jpg",
                 0
         ));
+    }
+
+    @Test
+    void devuelveLaSesionAutenticadaConSuRolDelBackend() throws Exception {
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("jefe@tienda.cl"))
+                .andExpect(jsonPath("$.rol").value("JEFE"));
+    }
+
+    @Test
+    @WithAnonymousUser
+    void protegeElEndpointDeSesionContraUsuariosAnonimos() throws Exception {
+        mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
